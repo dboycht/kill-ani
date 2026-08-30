@@ -1,57 +1,59 @@
 # kill-ani
 
-按程序屏蔽 Windows 窗口动画的小工具（实验性质）。
+**⚠️ 本项目已停止开发（2026-08-30，用户决定）。**
 
-Windows 自带的「动画效果」开关是全局一刀切，无法只关某个应用的动画；kill-ani 换一个思路——**针对指定进程**注入 Hook，拦截它调用的窗口动画 API，让该程序不再播放淡入淡出等窗口动画，而**系统与其他程序完全不受影响**。
+按程序屏蔽 Windows 窗口动画的小工具（实验性质）。当前代码可构建、可运行，对**原生 x64 程序**的部分系统动画有效；但**无法实现其核心目标**（屏蔽浏览器 / Steam++ 等现代程序的全部内部动画），原因见下文「停止开发声明」。
 
-> ⚠️ **实验功能**：进程注入无微软官方支持，可能被杀软拦截/隔离；目标进程理论上存在崩溃风险（本工具做了崩溃隔离：目标崩了不会拖垮 kill-ani 或系统）；虚拟桌面切换动画等**不经过 `AnimateWindow` 的实现无法拦截**。请自行评估后使用。
+---
 
-## 它能做什么
+## 停止开发声明
 
-- 选择任意带窗口的 **x64** 进程（同登录会话），注入 Hook；
-- 拦截该进程对 `user32!AnimateWindow` 的调用并**短路**（返回"动画失败"，调用方自行回退），从此该进程的窗口淡入淡出等动画不再播放；
-- 随时卸载 Hook（恢复原样），进程退出后自动清理记录；
-- 目标进程崩溃/被杀不影响本程序。
+本项目最初目标：只关闭**指定程序**的窗口动画（包括窗口内部控件动画），等效于对该程序关闭性能选项里的动画项，而不影响系统与其他程序。
+
+实测结论：**该目标对现代主流程序不可实现**，因为：
+
+- **浏览器（Chrome / Edge / Firefox）** 的内部动画（标签页、按钮、菜单、滚动条等）由 Chromium 自行渲染，**不调用** `AnimateWindow`、**不查询** `SPI_GET*ANIMATION`，也**不是** DWM 窗口过渡——它自己画自己的动画；
+- **Steam++（Watt Toolkit）** 是 .NET WPF 应用，WPF 动画是 `Storyboard`/依赖属性自绘，同样完全不经过系统动画 API；
+- 系统级「性能选项关闭动画控件和元素」之所以对所有程序有效，是因为**系统控件库（comctl32 / user32 菜单）**尊重 `SPI` 设置——而 Chromium / WPF 不依赖这些系统控件做动画。
+
+由于项目按用户要求定位为「**按程序**屏蔽」（不做系统级全局开关），而按程序只能拦截「目标进程经过系统动画 API 的调用」，因此对上述自绘程序**不存在可拦截的路径**。此路不通，遂停止开发。
+
+**结论**：想关掉浏览器 / WPF 等自绘程序内部动画，只能由这些程序自身支持（如 Chromium 的 `prefers-reduced-motion`、系统无障碍设置），任何第三方进程级手段都做不到。系统级全局关闭动画应使用 Windows 原生的「性能选项」或注册表（本项目早期方案的一部分，已按用户要求移除）。
+
+---
+
+## 已实现（归档说明）
+
+当前代码仍然可用，对以下场景有效：
+
+- 选择任意带窗口的 **x64** 原生进程（同登录会话），注入 Hook；
+- **DWM 窗口过渡禁用**：关闭窗口打开/关闭/最小化/最大化的系统过渡动画；
+- **SPI 动画查询拦截**：拦截 `SystemParametersInfoW/A`，对动画查询（`SPI_GETANIMATION`、`SPI_GETCLIENTAREAANIMATION`、`SPI_GETMENUANIMATION`、`SPI_GETCOMBOBOXANIMATION`、`SPI_GETLISTBOXSMOOTHSCROLLING`、`SPI_GETTOOLTIPANIMATION`、`SPI_GETTOOLTIPFADE`）一律答复「已关闭」，其余参数透传；
+- **AnimateWindow 拦截**：短路 `user32!AnimateWindow` 调用；
+- 监控循环：新窗口 / 新加载模块自动处理；卸载时全部恢复；目标崩溃不影响本程序。
+
+**无效场景（无法拦截）**：Chromium / WPF / Electron 等一切**自绘动画**；用 `GetProcAddress` 动态解析（如 .NET P/Invoke）的系统函数调用。
 
 ## 原理（30 秒版）
 
 1. 把 `hook.dll`（x64 原生 DLL）用 `CreateRemoteThread + LoadLibraryW` 注入目标进程；
-2. **DWM 过渡禁用**：枚举目标进程的所有窗口，设置 `DWMWA_TRANSITIONS_FORCEDISABLED`，直接关闭 Windows 打开/关闭/最小化/最大化窗口时的系统过渡动画（Win10/11 上这类动画由桌面窗口管理器 DWM 渲染）；
-3. **SPI 动画查询拦截**：拦截目标进程对 `SystemParametersInfoW/A` 的调用，凡是查询动画状态的（`SPI_GETANIMATION`、`SPI_GETCLIENTAREAANIMATION`、`SPI_GETMENUANIMATION`、`SPI_GETCOMBOBOXANIMATION`、`SPI_GETLISTBOXSMOOTHSCROLLING`、`SPI_GETTOOLTIPANIMATION`、`SPI_GETTOOLTIPFADE`）一律答复「动画已关闭」——等效于对该进程关闭性能选项里的「窗口内的动画控件和元素」等动画项；其余参数原样转发，不影响正常行为；
-4. **AnimateWindow 拦截**：遍历目标进程已加载模块的导入表（IAT），把指向 `user32!AnimateWindow` 及 `SystemParametersInfoW/A` 的槽位替换为短路/过滤函数；系统控件库（comctl32 等）与原生程序普遍走 IAT，会被覆盖；
-5. **监控循环**：每 2 秒重扫——新窗口自动禁用 DWM 过渡、新加载的模块自动补打 IAT 补丁；
-6. 卸载时按逆序恢复：停监控 → 恢复 IAT 槽位 → 恢复窗口 DWM 过渡 → `FreeLibrary` 卸载。
+2. **DWM 过渡禁用**：`DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED)` 关闭窗口开合/最小化的系统过渡动画；
+3. **SPI 动画查询过滤**：IAT Hook `SystemParametersInfoW/A`，动画查询返回「已关闭」，其余转发真实函数；
+4. **AnimateWindow 拦截**：遍历目标进程已加载模块的导入表（IAT），把指向 `AnimateWindow` / `SystemParametersInfoW/A` 的槽位替换为 stub；
+5. **监控循环**：每 2 秒重扫，新窗口自动禁用 DWM、新模块自动补 IAT 补丁；
+6. 卸载按逆序恢复：停监控 → 恢复 IAT → 恢复 DWM 过渡 → `FreeLibrary`。
 
 诊断日志：`%TEMP%\kill-ani-hook-<pid>.log`（`ATTACH patches=..` / `DWM windows=..` / `SPI action=..` / `BLOCK` / `DETACH patches_restored=..`）。
 
-## 使用
+## 构建（归档）
 
-1. 确认以 **x64** 运行（本机 x64）。需要管理员权限才能注入权限更高的进程。
-2. 启动 `kill-ani.exe`。
-3. 下拉选择目标进程 → 「注入 Hook」。
-4. 列表里看到「已生效」即成功；目标进程的窗口淡入淡出动画应已停止。
-5. 「卸载选中 / 全部卸载」随时恢复。
-
-## 局限（务必知悉）
-
-| 局限 | 说明 |
-| --- | --- |
-| 自绘动画无效 | **.NET/WPF、Electron 等应用自己画的动画**（非系统动画，不查系统 SPI）任何进程级手段都拦不住；它们的系统动画（DWM 过渡/DWM 相关 SPI）仍会被禁用 |
-| 依赖 SPI 查询 | 内部控件动画屏蔽依赖"程序通过 IAT 查询 SPI_GET*ANIMATION"这一行为；多数原生程序与系统控件库（comctl32）会查询，能被覆盖；用 `GetProcAddress` 动态解析（如 .NET P/Invoke）的查询拦不到 |
-| 动画类型覆盖 | DWM 窗口过渡（开合/最小化）+ `AnimateWindow` 淡入淡出 + SPI 动画查询族（控件/菜单/下拉/列表/工具提示动画）；系统菜单弹出动画本身由 user32/DWM 全局播放，不保证按进程生效 |
-| 仅 x64 目标 | hook.dll 与主程序均为 x64，32 位进程不在列表中 |
-| 管理员/权限 | 注入高权限或被保护进程会失败；请用管理员身份运行 |
-| 杀软 | DLL 注入可能被杀软拦截/隔离，属正常现象 |
-
-## 构建
-
-环境：.NET 8 SDK（本机 9.0 亦可），Visual Studio Build Tools（MSVC x64，**无需 Windows SDK**）。
+环境：.NET 8 SDK（9.0 亦可），Visual Studio Build Tools（MSVC x64，**无需 Windows SDK**）。
 
 ```powershell
-# 1) 生成 native hook.dll（无 CRT，自建 kernel32 导入库，输出 Native/hook/build/x64/hook.dll）
+# 1) 生成 native hook.dll（无 CRT，自建 kernel32 导入库）
 pwsh -File Native/hook/build-hook.ps1
 
-# 2) 构建主程序（自动把 hook.dll 复制到输出目录）
+# 2) 构建主程序
 dotnet build kill-ani.csproj -c Release
 
 # 产物：bin/Release/net8.0-windows/kill-ani.exe（连同同目录 hook.dll）
@@ -60,8 +62,8 @@ dotnet build kill-ani.csproj -c Release
 开发自测（可选）：
 
 ```powershell
-pwsh -File dev/TestTarget/build-test-target.ps1   # 生成测试目标
-dotnet run --project dev/HookTest                 # 端到端自动验证注入/拦截/卸载/崩溃隔离
+pwsh -File dev/TestTarget/build-test-target.ps1
+dotnet run --project dev/HookTest
 ```
 
 ## 目录结构
@@ -80,10 +82,18 @@ kill-ani/
 └── dev/                      # 开发自测（TestTarget + HookTest）
 ```
 
+## 历史
+
+| 版本 | 说明 |
+| --- | --- |
+| 1.0.1 | 首版：按程序屏蔽窗口动画（层二），AnimateWindow IAT Hook + WinForms GUI |
+| 1.0.1+ | 增强：DWM 过渡禁用；SystemParametersInfo 动画查询过滤（覆盖系统控件动画）；监控循环 |
+| — | **停止开发**：自绘程序（Chromium / WPF）动画无按进程手段可拦截（2026-08-30） |
+
 ## 许可
 
 MIT（见 LICENSE）。
 
 ---
 
-*2026 · 按程序屏蔽窗口动画 · 实验性质，后果自负*
+*2026 · 按程序屏蔽窗口动画（已停止开发） · 实验性质，后果自负*
