@@ -1,0 +1,20 @@
+# 构建产物
+bin/
+obj/
+publish/
+Native/hook/build/
+dev/**/build/
+dev/**/bin/
+dev/**/obj/
+
+# IDE / 用户文件
+.vs/
+*.user
+*.suo
+
+# 开发文档（只留开发副本，不同步 GitHub）
+DEVELOPMENT.md
+
+# 运行时数据
+data/
+*.log

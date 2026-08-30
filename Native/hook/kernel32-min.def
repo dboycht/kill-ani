@@ -1,0 +1,22 @@
+; kernel32-min.def - minimal import library for kernel32.dll
+; Used by build-hook.ps1: lib.exe turns this EXPORTS list into kernel32-min.lib,
+; so hook.c can link against kernel32 without a Windows SDK import lib.
+; (.def IMPORTS is not supported on x64 - LNK4017 - hence this approach.)
+;
+; NOTE: keep this file ASCII-only.
+
+LIBRARY kernel32
+
+EXPORTS
+    GetModuleHandleW
+    GetProcAddress
+    VirtualProtect
+    CreateToolhelp32Snapshot
+    Module32FirstW
+    Module32NextW
+    GetCurrentProcessId
+    GetEnvironmentVariableW
+    CreateFileW
+    WriteFile
+    CloseHandle
+    CreateThread

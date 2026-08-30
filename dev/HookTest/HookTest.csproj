@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>HookTest</AssemblyName>
+    <RootNamespace>HookTest</RootNamespace>
+    <StartupObject>HookTest.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\kill-ani.csproj" />
+  </ItemGroup>
+
+  <!-- 测试需要 hook.dll 与本测试程序同目录 -->
+  <ItemGroup Condition="Exists('..\..\Native\hook\build\x64\hook.dll')">
+    <None Include="..\..\Native\hook\build\x64\hook.dll" Link="hook.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

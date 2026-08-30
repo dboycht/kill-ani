@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>kill-ani</AssemblyName>
+    <RootNamespace>KillAni</RootNamespace>
+    <!-- 初始版本 1.0.1（AGENTS 规则：只有用户说「更新版本/定版」才升号） -->
+    <Version>1.0.1</Version>
+    <!-- hook.dll 为 x64（无 CRT 原生 DLL），主程序必须同为 x64 才能匹配位数注入 -->
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>latest</LangVersion>
+    <StartupObject>KillAni.Program</StartupObject>
+  </PropertyGroup>
+
+  <!-- 构建后把 native hook.dll 复制到输出目录（若已构建） -->
+  <Target Name="CopyHookDll" AfterTargets="Build" Condition="Exists('Native/hook/build/x64/hook.dll')">
+    <Copy SourceFiles="Native/hook/build/x64/hook.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

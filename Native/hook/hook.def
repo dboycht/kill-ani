@@ -1,0 +1,26 @@
+; hook.def - kill-ani hook.dll module definition
+; There is no Windows SDK import lib on this machine (no user32.lib/kernel32.lib),
+; so every external function is imported through this IMPORTS section (paired with
+; __declspec(dllimport) in hook.c). Nothing needs exporting: injection (LoadLibraryW)
+; and unloading (FreeLibrary) are driven by DllMain.
+;
+; NOTE: keep this file ASCII-only (link.exe on zh-CN Windows misreads UTF-8 without
+; BOM as GBK).
+
+LIBRARY hook
+
+EXPORTS
+
+IMPORTS
+    kernel32.GetModuleHandleW
+    kernel32.GetProcAddress
+    kernel32.VirtualProtect
+    kernel32.CreateToolhelp32Snapshot
+    kernel32.Module32FirstW
+    kernel32.Module32NextW
+    kernel32.GetCurrentProcessId
+    kernel32.GetEnvironmentVariableW
+    kernel32.CreateFileW
+    kernel32.WriteFile
+    kernel32.CloseHandle
+    kernel32.CreateThread

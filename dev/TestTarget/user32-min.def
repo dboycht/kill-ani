@@ -1,0 +1,20 @@
+; user32-min.def - minimal import library for user32.dll (dev TestTarget only)
+; Used by build-test-target.ps1: lib.exe turns this EXPORTS list into user32-min.lib.
+; (.def IMPORTS is not supported on x64 - LNK4017 - hence this approach.)
+;
+; NOTE: keep this file ASCII-only.
+
+LIBRARY user32
+
+EXPORTS
+    CreateWindowExW
+    ShowWindow
+    UpdateWindow
+    GetMessageW
+    TranslateMessage
+    DispatchMessageW
+    DefWindowProcW
+    PostQuitMessage
+    SetTimer
+    KillTimer
+    AnimateWindow
