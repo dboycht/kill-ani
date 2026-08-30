@@ -69,6 +69,9 @@ internal static class Program
                 throw new InvalidOperationException("日志缺少 ATTACH（hook.dll 未注入？）");
             if (!attachLog.Contains("BLOCK"))
                 throw new InvalidOperationException("日志缺少 BLOCK（AnimateWindow 未被拦截？）");
+            var dwmMatch = System.Text.RegularExpressions.Regex.Match(attachLog, @"DWM windows=(\d+)");
+            if (!dwmMatch.Success || int.Parse(dwmMatch.Groups[1].Value) < 1)
+                throw new InvalidOperationException("日志缺少 DWM 窗口禁用（DWM 过渡未生效？）");
 
             // 6. 卸载，验证 DETACH + 目标未崩
             mgr.Detach(target.Id);

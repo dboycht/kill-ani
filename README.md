@@ -16,11 +16,12 @@ Windows 自带的「动画效果」开关是全局一刀切，无法只关某个
 ## 原理（30 秒版）
 
 1. 把 `hook.dll`（x64 原生 DLL）用 `CreateRemoteThread + LoadLibraryW` 注入目标进程；
-2. `hook.dll` 遍历目标进程所有已加载模块的导入表（IAT），把指向 `user32!AnimateWindow` 的槽位替换成自己的短路函数；
-3. 目标进程再调用 `AnimateWindow` 时直接返回 `FALSE`，不播动画；
-4. 卸载时先恢复 IAT 槽位，再 `FreeLibrary` 卸载 DLL。
+2. **DWM 过渡禁用**：枚举目标进程的所有窗口，设置 `DWMWA_TRANSITIONS_FORCEDISABLED`，直接关闭 Windows 打开/关闭/最小化/最大化窗口时的系统过渡动画（Win10/11 上这类动画由桌面窗口管理器 DWM 渲染，这是最普遍的一类"窗口动画"）；
+3. **AnimateWindow 拦截**：遍历目标进程已加载模块的导入表（IAT），把指向 `user32!AnimateWindow` 的槽位替换成短路函数，调用即返回 `FALSE`（不播淡入淡出）；
+4. **监控循环**：每 2 秒重扫——新窗口自动禁用 DWM 过渡、新加载的模块自动补打 IAT 补丁；
+5. 卸载时按逆序恢复：停监控 → 恢复 IAT 槽位 → 恢复窗口 DWM 过渡 → `FreeLibrary` 卸载。
 
-诊断日志：`%TEMP%\kill-ani-hook-<pid>.log`。
+诊断日志：`%TEMP%\kill-ani-hook-<pid>.log`（`ATTACH patches=..` / `DWM windows=..` / `BLOCK` / `DETACH patches_restored=..`）。
 
 ## 使用
 
@@ -34,8 +35,9 @@ Windows 自带的「动画效果」开关是全局一刀切，无法只关某个
 
 | 局限 | 说明 |
 | --- | --- |
-| 仅拦截 IAT 调用 | 用 `GetProcAddress` 动态解析的调用（如 **.NET 程序的 P/Invoke**）不走导入表，**拦不到**；对 .NET/WPF 等应用效果有限 |
-| 只处理 `AnimateWindow` | 仅拦截这一种动画 API；菜单动画、DWM 过渡、虚拟桌面切换等**不保证**生效 |
+| 自绘动画无效 | **.NET/WPF、Electron 等应用自己画的动画**（非系统动画）任何进程级手段都拦不住；它们的窗口系统动画（DWM 过渡）仍会被禁用 |
+| 仅拦截 IAT 调用 | 用 `GetProcAddress` 动态解析的 `AnimateWindow`（如 .NET P/Invoke）不走导入表拦不到；但对这类程序 DWM 过渡禁用仍然有效 |
+| 动画类型覆盖 | DWM 窗口过渡（开合/最小化）+ `AnimateWindow` 淡入淡出；**菜单弹出、滚动、控件内动画**暂不拦截 |
 | 仅 x64 目标 | hook.dll 与主程序均为 x64，32 位进程不在列表中 |
 | 管理员/权限 | 注入高权限或被保护进程会失败；请用管理员身份运行 |
 | 杀软 | DLL 注入可能被杀软拦截/隔离，属正常现象 |

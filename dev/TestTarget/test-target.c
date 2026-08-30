@@ -93,7 +93,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* lpCmdLine
     UpdateWindow(g_hwnd);
 
     SetTimer(NULL, 0, 1500, &AnimTimer);   /* animate every 1.5 s */
-    SetTimer(NULL, 0, 7000, &QuitTimer);   /* auto exit after 7 s    */
+    SetTimer(NULL, 0, 12000, &QuitTimer);  /* auto exit after 12 s  */
 
     MSG_ msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
