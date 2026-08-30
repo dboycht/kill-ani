@@ -42,6 +42,7 @@ typedef unsigned __int64    ULONGLONG;
 typedef unsigned __int64    SIZE_T_;
 typedef __int64             LONG_PTR;   /* LLP64: pointer-sized signed int */
 typedef long                LONG;
+typedef unsigned int        UINT;
 typedef int                 BOOL;
 typedef void*               HANDLE;
 typedef void*               LPVOID;
@@ -74,6 +75,15 @@ typedef void*               HMODULE;
 #define IMAGE_ORDINAL_FLAG64          0x8000000000000000ull
 
 #define DWMWA_TRANSITIONS_FORCEDISABLED 3
+
+/* SystemParametersInfo animation queries we force to "disabled" (per process) */
+#define SPI_GETANIMATION              0x0048
+#define SPI_GETMENUANIMATION          0x1004
+#define SPI_GETCOMBOBOXANIMATION      0x1006
+#define SPI_GETLISTBOXSMOOTHSCROLLING 0x1008
+#define SPI_GETTOOLTIPANIMATION       0x1016
+#define SPI_GETTOOLTIPFADE            0x1018
+#define SPI_GETCLIENTAREAANIMATION    0x1042
 
 /* ========== hand-written PE / toolhelp structs (layout verified by _Static_assert) ========== */
 
@@ -303,12 +313,88 @@ static int wcsicmp_manual(const WCHAR* a, const WCHAR* b)
 }
 
 /* ========== patched IAT slot records (restored on unload) ========== */
-#define MAX_PATCHES 1024
+#define MAX_PATCHES 2048
 typedef struct { ULONGLONG* slot; ULONGLONG original; } PATCH;
 static PATCH  g_patches[MAX_PATCHES];
 static int    g_patchCount = 0;
 static int    g_modulesScanned = 0;
-static LPVOID g_animAddr = NULL;   /* resolved user32!AnimateWindow address */
+
+/* ========== SystemParametersInfo animation-query interception ========== */
+typedef BOOL (WINAPI *FnSystemParametersInfo)(UINT uiAction, UINT uiParam, void* pvParam, UINT fWinIni);
+
+static FnSystemParametersInfo g_realSpiW = NULL;   /* real user32!SystemParametersInfoW, for forwarding */
+static FnSystemParametersInfo g_realSpiA = NULL;   /* real user32!SystemParametersInfoA               */
+static volatile long g_spiCount = 0;
+
+static int spi_is_animation_get(UINT action)
+{
+    switch (action) {
+        case SPI_GETANIMATION:
+        case SPI_GETCLIENTAREAANIMATION:
+        case SPI_GETMENUANIMATION:
+        case SPI_GETCOMBOBOXANIMATION:
+        case SPI_GETLISTBOXSMOOTHSCROLLING:
+        case SPI_GETTOOLTIPANIMATION:
+        case SPI_GETTOOLTIPFADE:
+            return 1;
+    }
+    return 0;
+}
+
+static BOOL SpiStubW(UINT action, UINT param, void* pvParam, UINT fWinIni)
+{
+    if (spi_is_animation_get(action)) {
+        if (pvParam != NULL) *(int*)pvParam = FALSE;  /* answer "animation disabled" */
+        if (g_spiCount++ < 20) { wr("SPI action="); wri((int)action); wr("\n"); log_flush(); }
+        return TRUE;
+    }
+    if (g_realSpiW != NULL) return g_realSpiW(action, param, pvParam, fWinIni);
+    return FALSE;
+}
+
+static BOOL SpiStubA(UINT action, UINT param, void* pvParam, UINT fWinIni)
+{
+    if (spi_is_animation_get(action)) {
+        if (pvParam != NULL) *(int*)pvParam = FALSE;
+        if (g_spiCount++ < 20) { wr("SPI action="); wri((int)action); wr("\n"); log_flush(); }
+        return TRUE;
+    }
+    if (g_realSpiA != NULL) return g_realSpiA(action, param, pvParam, fWinIni);
+    return FALSE;
+}
+
+/* ========== hook targets (name -> stub, resolved at runtime) ========== */
+typedef struct { const char* name; LPVOID real; LPVOID stub; } TARGET;
+static TARGET g_targets[3];
+static int    g_targetCount = 0;
+
+static volatile long g_blockCount = 0;
+
+/* AnimateWindow short-circuit stub (returns FALSE = "animation failed") */
+static BOOL AnimateWindowStub(void* hwnd, DWORD dwTime, DWORD dwFlags)
+{
+    (void)hwnd; (void)dwTime; (void)dwFlags;
+    if (g_blockCount++ < 20) { wr("BLOCK"); log_flush(); }
+    return FALSE;
+}
+
+static void resolve_targets(void)
+{
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32 == NULL) return;
+    g_targets[0] = (TARGET){ "AnimateWindow",          GetProcAddress(u32, "AnimateWindow"),          (LPVOID)&AnimateWindowStub };
+    g_targets[1] = (TARGET){ "SystemParametersInfoW",  GetProcAddress(u32, "SystemParametersInfoW"),  (LPVOID)&SpiStubW };
+    g_targets[2] = (TARGET){ "SystemParametersInfoA",  GetProcAddress(u32, "SystemParametersInfoA"),  (LPVOID)&SpiStubA };
+    g_realSpiW = (FnSystemParametersInfo)g_targets[1].real;
+    g_realSpiA = (FnSystemParametersInfo)g_targets[2].real;
+    g_targetCount = 3;
+}
+
+static int ptr_in_range(ULONGLONG base, ULONGLONG size, LPVOID p, int needBytes)
+{
+    ULONGLONG a = (ULONGLONG)p;
+    return a >= base && a + (ULONGLONG)needBytes <= base + size;
+}
 
 static int slot_already_patched(ULONGLONG* slot)
 {
@@ -318,22 +404,7 @@ static int slot_already_patched(ULONGLONG* slot)
     return 0;
 }
 
-/* ========== AnimateWindow short-circuit stub (returns FALSE = "animation failed") ========== */
-static volatile long g_blockCount = 0;
-static BOOL AnimateWindowStub(void* hwnd, DWORD dwTime, DWORD dwFlags)
-{
-    (void)hwnd; (void)dwTime; (void)dwFlags;
-    if (g_blockCount++ < 20) { wr("BLOCK"); log_flush(); }
-    return FALSE;
-}
-
-static int ptr_in_range(ULONGLONG base, ULONGLONG size, LPVOID p, int needBytes)
-{
-    ULONGLONG a = (ULONGLONG)p;
-    return a >= base && a + (ULONGLONG)needBytes <= base + size;
-}
-
-static void patch_one_slot(ULONGLONG* slot, ULONGLONG original)
+static void patch_one_slot(ULONGLONG* slot, ULONGLONG original, LPVOID stub)
 {
     DWORD oldProt;
     if (g_patchCount >= MAX_PATCHES) return;
@@ -342,7 +413,7 @@ static void patch_one_slot(ULONGLONG* slot, ULONGLONG original)
     g_patches[g_patchCount].slot = slot;
     g_patches[g_patchCount].original = original;
     g_patchCount++;
-    *slot = (ULONGLONG)(LPVOID)&AnimateWindowStub;
+    *slot = (ULONGLONG)stub;
     VirtualProtect(slot, sizeof(ULONGLONG), oldProt, &oldProt);
 }
 
@@ -363,6 +434,7 @@ static void patch_module(const MODULEENTRY32W* m)
     if (impRva == 0) return;
     IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + impRva);
     if (!ptr_in_range(base, size, d, (int)sizeof(IMAGE_IMPORT_DESCRIPTOR))) return;
+    int ti;
 
     for (; d->u.Characteristics != 0; d++) {
         if (!ptr_in_range(base, size, d, (int)sizeof(IMAGE_IMPORT_DESCRIPTOR))) break;
@@ -392,21 +464,28 @@ static void patch_module(const MODULEENTRY32W* m)
             if (!(nameRva & IMAGE_ORDINAL_FLAG64)) {   /* import by name */
                 IMAGE_IMPORT_BY_NAME* iibn = (IMAGE_IMPORT_BY_NAME*)(base + (DWORD)nameRva);
                 if (!ptr_in_range(base, size, iibn, 3)) { i++; continue; }
-                if (stricmp_manual((const char*)iibn->Name, "AnimateWindow") == 0) {
-                    patch_one_slot(&iat[i].u1, iat[i].u1);
+                for (ti = 0; ti < g_targetCount; ti++) {
+                    if (g_targets[ti].stub == NULL) continue;
+                    if (stricmp_manual((const char*)iibn->Name, g_targets[ti].name) == 0) {
+                        patch_one_slot(&iat[i].u1, iat[i].u1, g_targets[ti].stub);
+                        break;
+                    }
                 }
             }
             i++;
         }
 
         /* fallback: bound images without INT, or name miss - scan the IAT by address */
-        if (g_animAddr != NULL) {
+        for (ti = 0; ti < g_targetCount; ti++) {
+            LPVOID real = g_targets[ti].real;
+            LPVOID stub = g_targets[ti].stub;
+            if (real == NULL || stub == NULL) continue;
             int j = 0;
             for (;;) {
                 IMAGE_THUNK_DATA64* t = &iat[j];
                 if (!ptr_in_range(base, size, t, (int)sizeof(IMAGE_THUNK_DATA64))) break;
                 if (t->u1 == 0) break;
-                if (t->u1 == (ULONGLONG)g_animAddr) patch_one_slot(&iat[j].u1, t->u1);
+                if (t->u1 == (ULONGLONG)real) patch_one_slot(&iat[j].u1, t->u1, stub);
                 j++;
             }
         }
@@ -420,8 +499,7 @@ static void patch_all_modules(void)
     MODULEENTRY32W me;
     BOOL ok;
 
-    if (g_animAddr == NULL)
-        g_animAddr = GetProcAddress(GetModuleHandleW(L"user32.dll"), "AnimateWindow");
+    if (g_targetCount == 0) resolve_targets();
 
     snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, 0);
     if (snap == INVALID_HANDLE_VALUE) return;

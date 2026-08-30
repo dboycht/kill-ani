@@ -62,16 +62,25 @@ __declspec(dllimport) void   WINAPI PostQuitMessage(int nExitCode);
 __declspec(dllimport) UINT_PTR WINAPI SetTimer(HWND hWnd, UINT_PTR nIDEvent, UINT uElapse, void* lpTimerFunc);
 __declspec(dllimport) BOOL   WINAPI KillTimer(HWND hWnd, UINT_PTR uIDEvent);
 __declspec(dllimport) BOOL   WINAPI AnimateWindow(HWND hWnd, DWORD dwTime, DWORD dwFlags);
+__declspec(dllimport) BOOL   WINAPI SystemParametersInfoW(UINT uiAction, UINT uiParam, void* pvParam, UINT fWinIni);
 
 /* kernel32 imports (via kernel32-min.lib) */
 __declspec(dllimport) HINSTANCE WINAPI GetModuleHandleW(LPCWSTR lpModuleName);
+
+/* animation query constants (mirror winuser.h) */
+#define SPI_GETANIMATION              0x0048
+#define SPI_GETCLIENTAREAANIMATION    0x1042
 
 static HWND g_hwnd;
 
 static void CALLBACK AnimTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
 {
+    BOOL animEnabled = TRUE;
     (void)hwnd; (void)uMsg; (void)idEvent; (void)dwTime;
     AnimateWindow(g_hwnd, 300, AW_BLEND);   /* IAT call - what the hook intercepts */
+    /* SPI animation queries - what the SPI hook intercepts */
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animEnabled, 0);
+    SystemParametersInfoW(SPI_GETANIMATION, 0, &animEnabled, 0);
 }
 
 static void CALLBACK QuitTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)

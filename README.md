@@ -16,12 +16,13 @@ Windows 自带的「动画效果」开关是全局一刀切，无法只关某个
 ## 原理（30 秒版）
 
 1. 把 `hook.dll`（x64 原生 DLL）用 `CreateRemoteThread + LoadLibraryW` 注入目标进程；
-2. **DWM 过渡禁用**：枚举目标进程的所有窗口，设置 `DWMWA_TRANSITIONS_FORCEDISABLED`，直接关闭 Windows 打开/关闭/最小化/最大化窗口时的系统过渡动画（Win10/11 上这类动画由桌面窗口管理器 DWM 渲染，这是最普遍的一类"窗口动画"）；
-3. **AnimateWindow 拦截**：遍历目标进程已加载模块的导入表（IAT），把指向 `user32!AnimateWindow` 的槽位替换成短路函数，调用即返回 `FALSE`（不播淡入淡出）；
-4. **监控循环**：每 2 秒重扫——新窗口自动禁用 DWM 过渡、新加载的模块自动补打 IAT 补丁；
-5. 卸载时按逆序恢复：停监控 → 恢复 IAT 槽位 → 恢复窗口 DWM 过渡 → `FreeLibrary` 卸载。
+2. **DWM 过渡禁用**：枚举目标进程的所有窗口，设置 `DWMWA_TRANSITIONS_FORCEDISABLED`，直接关闭 Windows 打开/关闭/最小化/最大化窗口时的系统过渡动画（Win10/11 上这类动画由桌面窗口管理器 DWM 渲染）；
+3. **SPI 动画查询拦截**：拦截目标进程对 `SystemParametersInfoW/A` 的调用，凡是查询动画状态的（`SPI_GETANIMATION`、`SPI_GETCLIENTAREAANIMATION`、`SPI_GETMENUANIMATION`、`SPI_GETCOMBOBOXANIMATION`、`SPI_GETLISTBOXSMOOTHSCROLLING`、`SPI_GETTOOLTIPANIMATION`、`SPI_GETTOOLTIPFADE`）一律答复「动画已关闭」——等效于对该进程关闭性能选项里的「窗口内的动画控件和元素」等动画项；其余参数原样转发，不影响正常行为；
+4. **AnimateWindow 拦截**：遍历目标进程已加载模块的导入表（IAT），把指向 `user32!AnimateWindow` 及 `SystemParametersInfoW/A` 的槽位替换为短路/过滤函数；系统控件库（comctl32 等）与原生程序普遍走 IAT，会被覆盖；
+5. **监控循环**：每 2 秒重扫——新窗口自动禁用 DWM 过渡、新加载的模块自动补打 IAT 补丁；
+6. 卸载时按逆序恢复：停监控 → 恢复 IAT 槽位 → 恢复窗口 DWM 过渡 → `FreeLibrary` 卸载。
 
-诊断日志：`%TEMP%\kill-ani-hook-<pid>.log`（`ATTACH patches=..` / `DWM windows=..` / `BLOCK` / `DETACH patches_restored=..`）。
+诊断日志：`%TEMP%\kill-ani-hook-<pid>.log`（`ATTACH patches=..` / `DWM windows=..` / `SPI action=..` / `BLOCK` / `DETACH patches_restored=..`）。
 
 ## 使用
 
@@ -35,9 +36,9 @@ Windows 自带的「动画效果」开关是全局一刀切，无法只关某个
 
 | 局限 | 说明 |
 | --- | --- |
-| 自绘动画无效 | **.NET/WPF、Electron 等应用自己画的动画**（非系统动画）任何进程级手段都拦不住；它们的窗口系统动画（DWM 过渡）仍会被禁用 |
-| 仅拦截 IAT 调用 | 用 `GetProcAddress` 动态解析的 `AnimateWindow`（如 .NET P/Invoke）不走导入表拦不到；但对这类程序 DWM 过渡禁用仍然有效 |
-| 动画类型覆盖 | DWM 窗口过渡（开合/最小化）+ `AnimateWindow` 淡入淡出；**菜单弹出、滚动、控件内动画**暂不拦截 |
+| 自绘动画无效 | **.NET/WPF、Electron 等应用自己画的动画**（非系统动画，不查系统 SPI）任何进程级手段都拦不住；它们的系统动画（DWM 过渡/DWM 相关 SPI）仍会被禁用 |
+| 依赖 SPI 查询 | 内部控件动画屏蔽依赖"程序通过 IAT 查询 SPI_GET*ANIMATION"这一行为；多数原生程序与系统控件库（comctl32）会查询，能被覆盖；用 `GetProcAddress` 动态解析（如 .NET P/Invoke）的查询拦不到 |
+| 动画类型覆盖 | DWM 窗口过渡（开合/最小化）+ `AnimateWindow` 淡入淡出 + SPI 动画查询族（控件/菜单/下拉/列表/工具提示动画）；系统菜单弹出动画本身由 user32/DWM 全局播放，不保证按进程生效 |
 | 仅 x64 目标 | hook.dll 与主程序均为 x64，32 位进程不在列表中 |
 | 管理员/权限 | 注入高权限或被保护进程会失败；请用管理员身份运行 |
 | 杀软 | DLL 注入可能被杀软拦截/隔离，属正常现象 |
